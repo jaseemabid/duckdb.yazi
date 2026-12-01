@@ -315,6 +315,12 @@ local function run_query(job, query, target, file_type)
 		return nil
 	end
 
+	-- DuckDB 2.0 announces the startup file on stderr, even on success.
+	local stderr = output.stderr:gsub("\27%[[0-9;]*m", "")
+	if stderr:match("^%-%- Loading resources from [^\r\n]+\r?\n$") then
+		return { stdout = output.stdout, stderr = "" }
+	end
+
 	return output
 end
 
