@@ -53,8 +53,12 @@ local function add_queries_to_table(target_table, queries)
 	end
 end
 
+local function sql_string(value)
+	return "'" .. tostring(value):gsub("'", "''") .. "'"
+end
+
 local function generate_data_source_string(target, file_type)
-	local url_string = "'" .. tostring(target) .. "'"
+	local url_string = sql_string(target)
 	if file_type == "excel" then
 		return string.format("st_read(%s)", url_string)
 	elseif file_type == "text" then
@@ -169,7 +173,7 @@ local function generate_preload_query(job, mode, file_type, limit)
 	local data_source_string = generate_data_source_string(job.file.url, file_type)
 	local limit_string = ""
 	if limit then
-		limit_string = "LIMIT " .. tostring(limit)
+		limit_string = " LIMIT " .. tostring(limit)
 	end
 	if mode == "standard" then
 		return "FROM " .. data_source_string .. limit_string
@@ -273,7 +277,7 @@ end
 
 -- Run queries.
 local function run_query(job, query, target, file_type)
-	local width = math.max((job.area and job.area.w * 3 or 80), 80)
+	local width = math.max(job.area and job.area.w - 2 or 80, 1)
 	local height = math.max((job.area and job.area.h or 25), 25)
 
 	local args = {}
@@ -668,13 +672,9 @@ local function create_cache(job, mode, file_type, limit)
 
 	add_to_list("preloading", cache_str)
 
-	local target = tostring(cache_url)
-
 	local base_query = generate_preload_query(job, mode, file_type, limit)
-	local query = string.format("COPY (%s) TO '%s' (FORMAT 'parquet');", base_query, target)
+	local query = string.format("COPY (%s) TO %s (FORMAT 'parquet');", base_query, sql_string(cache_url))
 	local output = run_query(job, query, nil, file_type)
-	ya.dbg("stdout: " .. tostring(output.stdout))
-	ya.dbg("stderr: " .. tostring(output.stderr))
 
 	if not output or (output.stderr and output.stderr ~= "") then
 		ya.err(
@@ -714,7 +714,7 @@ local function is_plain_text(job, file_type)
 	local query = {
 		".mode csv",
 		".headers off",
-		string.format("select count(column_name) from (describe from read_csv('%s'));", tostring(job.file.url)),
+		string.format("select count(column_name) from (describe from read_csv(%s));", sql_string(job.file.url)),
 	}
 	local output = run_query(job, query, nil, file_type)
 	local result = (output and output.stdout == "1\r\n")
@@ -759,19 +759,16 @@ function M:peek(job)
 	local query = generate_peek_query(args.target, job, args.limit, args.offset, args.file_type, args.cache_str)
 	ya.dbg("query: " .. tostring(query))
 	local output = run_query(job, query, args.target, args.file_type)
-	ya.dbg("stdout: " .. tostring(output.stdout))
-	ya.dbg("stderr: " .. tostring(output.stderr))
 	if not output_is_valid(output, args.mode, job) then
 		if args.target == args.cache_url and args.scrolled_collumns == 0 then
 			add_to_list("bad_cache", args.cache_str)
 			remove_file(args.cache_url)
 			return require("duckdb"):peek(job)
-		elseif is_on_list("bad_cache", args.cache_str) then
-			return require("code"):peek(job)
 		end
+		return require("code"):peek(job)
 	end
 
-	if args.target == args.file_url and args.mode == "summarized" and not args.use_cache then
+	if args.target == args.file_url and args.mode == "summarized" and is_on_list("preloading", args.cache_str) then
 		render_output(output, job)
 		while not is_on_list("completed", args.cache_str) do
 			ya.sleep(0.2)
