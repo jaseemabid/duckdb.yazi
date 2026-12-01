@@ -298,7 +298,8 @@ local function run_query(job, query, target, file_type)
 	-- Add query or list of queries
 	add_queries_to_table(args, query)
 
-	local child = Command("duckdb"):arg(args):stdout(Command.PIPED):stderr(Command.PIPED):spawn()
+	-- Agent mode writes a notice to stderr when output is piped.
+	local child = Command("duckdb"):env("AI_AGENT", ""):arg(args):stdout(Command.PIPED):stderr(Command.PIPED):spawn()
 	if not child then
 		ya.err("Failed to spawn DuckDB")
 		return nil
